@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+contract Lottery {
+    address public alice;
+    address public bob;
+    address public oscar;
+    uint256 public ticketPrice = 0.01 ether;
+    uint256 public totalDeposits;
+    address public winner;
+    bool public gameFinished;
+    mapping(address => bool) public deposited;
+    mapping(address => uint256) public balances;
+    bool private locked;
+
+    event Deposited(address indexed player, uint256 amount);
+    event WinnerSelected(address winner, uint256 prize);
+    event Withdrawn(address indexed player, uint256 amount);
+
+    modifier onlyPlayers() {
+        require(msg.sender == alice || msg.sender == bob || msg.sender == oscar, "Not a player");
+        _;
+    }
+
+    modifier nonReentrant() {
+        require(!locked, "Reentrancy!");
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    constructor(address _alice, address _bob, address _oscar) {
+        require(_alice != address(0) && _bob != address(0) && _oscar != address(0), "Zero address");
+        alice = _alice;
+        bob = _bob;
+        oscar = _oscar;
+    }
+
+    function deposit() external payable onlyPlayers {
+        require(!gameFinished, "Game finished");
+        require(msg.value == ticketPrice, "Must send exactly 0.01 ETH");
+        require(!deposited[msg.sender], "Already deposited");
+
+        deposited[msg.sender] = true;
+        totalDeposits += msg.value;
+        emit Deposited(msg.sender, msg.value);
+
+        if (totalDeposits == ticketPrice * 3) {
+            _selectWinner();
+        }
+    }
+
+    function _selectWinner() private {
+        require(totalDeposits == ticketPrice * 3, "Not all deposits made");
+
+        uint256 random = uint256(
+            keccak256(abi.encodePacked(block.timestamp, block.prevrandao, alice, bob, oscar))
+        ) % 3;
+
+        if (random == 0) winner = alice;
+        else if (random == 1) winner = bob;
+        else winner = oscar;
+
+        balances[winner] = totalDeposits;
+        gameFinished = true;
+        emit WinnerSelected(winner, totalDeposits);
+    }
+
+    function withdraw() external nonReentrant {
+        uint256 amount = balances[msg.sender];
+        require(amount > 0, "Nothing to withdraw");
+        balances[msg.sender] = 0;
+        (bool ok, ) = payable(msg.sender).call{value: amount}("");
+        require(ok, "Withdraw failed");
+        emit Withdrawn(msg.sender, amount);
+    }
+}
